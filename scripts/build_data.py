@@ -85,7 +85,7 @@ def project_view(rec, today):
         booked = sum(u["booked"] for t in q["towers"] for u in t["units"] if u["type"] == "Total")
         total = sum(u["total"] for t in q["towers"] for u in t["units"] if u["type"] == "Total")
         avail = sum(u["available"] for t in q["towers"] for u in t["units"] if u["type"] == "Total")
-        towers = [{"name": t["name"], "pct": t["pct"], "floors": t["floors"],
+        towers = [{"name": t["name"], "pct": (min(t["pct"], 100.0) if t["pct"] is not None else None), "floors": t["floors"],
                    "units_total": sum(u["total"] for u in t["units"] if u["type"] == "Total"),
                    "units_booked": sum(u["booked"] for u in t["units"] if u["type"] == "Total")} for t in q["towers"]]
         out["quarters"].append({
@@ -95,27 +95,44 @@ def project_view(rec, today):
         })
     if not out["quarters"]:
         return out
+    # A filing with no units, or more bookings than units, cannot drive sold %. Fall back to the last usable one.
+    usable = [q for q in out["quarters"] if q["total"] > 0 and 0 <= q["booked"] <= q["total"]]
     last = out["quarters"][-1]
-    prev = out["quarters"][-2] if len(out["quarters"]) > 1 else None
-    latest = {"pct": last["pct"], "sold_pct": round(last["booked"] / last["total"] * 100, 1) if last["total"] else None,
-              "booked": last["booked"], "total": last["total"], "available": last["available"], "as_of": last["submitted"]}
+    ul = usable[-1] if usable else last
+    prev = usable[-2] if len(usable) > 1 else None
+    if usable and ul is not last:
+        out["flags"].append("The latest filing (%s) reported no usable unit data, so sold %% uses the filing of %s." % (last["submitted"], ul["submitted"]))
+    if last["pct"] is not None and last["pct"] >= 100 and not usable:
+        out["flags"].append("Filing reports 100% built but no unit data. Verify on the portal.")
+    out["data_level"] = "full"
+    latest = {"pct": min(last["pct"], 100.0) if last["pct"] is not None else None,
+              "sold_pct": round(ul["booked"] / ul["total"] * 100, 1) if (ul["total"] and ul["booked"] <= ul["total"]) else None,
+              "booked": ul["booked"], "total": ul["total"], "available": ul["available"], "as_of": last["submitted"]}
     # schedule check: share of the project window elapsed at the filing date vs reported progress
     s, e, asof = pdate(out["start"]), pdate(out["completion"]), pdate(last["submitted"])
     if s and e and asof and e > s and last["pct"] is not None:
         elapsed = round((asof - s).days / (e - s).days * 100, 1)
-        latest["time_elapsed_pct"] = elapsed
-        latest["schedule_gap_pts"] = round(elapsed - last["pct"], 1)
+        latest["time_elapsed_pct"] = min(elapsed, 100.0)
+        latest["schedule_gap_pts"] = round(min(elapsed, 100.0) - latest["pct"], 1)
+        if elapsed > 100 and latest["pct"] < 100:
+            latest["overdue"] = True
     if last["collected"]:
         latest["withdrawn_to_collected_pct"] = round(last["withdrawn"] / last["collected"] * 100, 1)
     if out["cost_inr"] and last["collected"]:
         latest["collected_to_cost_pct"] = round(last["collected"] / out["cost_inr"] * 100, 1)
+    if out["units"] and ul["total"] and abs(out["units"] - ul["total"]) / out["units"] > 0.1:
+        out["flags"].append("Filing covers %s of %s registered units; sold %% applies to the filed units only." % (format(ul["total"], ","), format(out["units"], ",")))
     out["latest"] = latest
 
     ins = []
     if latest["sold_pct"] is not None:
         ins.append({"tone": "good" if latest["sold_pct"] >= 80 else "info",
                     "text": f"{latest['sold_pct']}% sold; {latest['available']} of {latest['total']} units left."})
-    if "schedule_gap_pts" in latest:
+    if latest["pct"] is not None and latest["pct"] >= 100:
+        pass
+    elif latest.get("overdue"):
+        ins.append({"tone": "warn", "text": f"Past the registered completion date ({out['completion']}) with {latest['pct']}% built."})
+    elif "schedule_gap_pts" in latest:
         g = latest["schedule_gap_pts"]
         if g >= 5:
             ins.append({"tone": "warn", "text": f"Construction is about {g} points behind the time elapsed ({latest['time_elapsed_pct']}% of the window used, {last['pct']}% built)."})
@@ -125,12 +142,15 @@ def project_view(rec, today):
             ins.append({"tone": "good", "text": f"Construction is in line with the time elapsed ({last['pct']}% built, {latest['time_elapsed_pct']}% of window used)."})
     if prev and prev["pct"] is not None and last["pct"] is not None and last["pct"] < prev["pct"]:
         ins.append({"tone": "warn", "text": f"Reported completion fell from {prev['pct']}% to {last['pct']}% last filing. Verify on the portal."})
-    if prev and last["booked"] == prev["booked"]:
+    if prev and ul["booked"] == prev["booked"]:
         ins.append({"tone": "info", "text": "No new bookings since the previous filing."})
     elif prev:
-        ins.append({"tone": "info", "text": f"{last['booked'] - prev['booked']} units booked since the previous filing."})
-    if "withdrawn_to_collected_pct" in latest and latest["withdrawn_to_collected_pct"] > 100:
-        ins.append({"tone": "warn", "text": f"Withdrawals ({latest['withdrawn_to_collected_pct']}% of collections) exceed collections. Check the RERA account split."})
+        ins.append({"tone": "info", "text": f"{ul['booked'] - prev['booked']} units booked since the previous filing."})
+    wc = latest.get("withdrawn_to_collected_pct")
+    if wc is not None and 100 < wc <= 200:
+        ins.append({"tone": "warn", "text": f"Withdrawals ({wc}% of collections) exceed collections. Check the RERA account split."})
+    elif wc is not None and wc > 200:
+        ins.append({"tone": "info", "text": "Filed collections and withdrawals do not reconcile (withdrawals are over twice collections). Treat the money figures with caution."})
     if last["towers"]:
         pcts = [t["pct"] for t in last["towers"] if t["pct"] is not None]
         if pcts and max(pcts) - min(pcts) >= 40:

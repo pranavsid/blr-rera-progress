@@ -48,8 +48,12 @@ function elapsedPct(p, asOf){
 }
 function tileStyle(v){
   if(v == null) return {bg:"#d6d3cb", fg:"#3b3f47"};
-  const l = 90 - v * 0.62;
-  return {bg:`hsl(172 ${55 + v*0.15}% ${l}%)`, fg: l > 52 ? "#10231f" : "#fff"};
+  v = Math.max(0, Math.min(100, v));
+  const l = 90 - v * 0.62, sat = 55 + v*0.15;
+  const a = sat/100*Math.min(l/100, 1 - l/100), f = n => { const k = (n + 172/30) % 12; return l/100 - a*Math.max(-1, Math.min(k-3, 9-k, 1)); };
+  const lum = [f(0),f(8),f(4)].map(c => c <= .03928 ? c/12.92 : Math.pow((c+.055)/1.055, 2.4)), L = .2126*lum[0] + .7152*lum[1] + .0722*lum[2];
+  const dark = (L+.05)/(0.0185+.05) > 1.05/(L+.05);
+  return {bg:`hsl(172 ${sat}% ${l}%)`, fg: dark ? "#10231f" : "#fff"};
 }
 function logo(name, size){
   const b = brand(name);
@@ -60,11 +64,14 @@ function status(p){
   const L = p.latest, gap = L && L.schedule_gap_pts;
   if(!L) return {t:"Limited data", k:""};
   if(L.pct != null && L.pct >= 100) return {t:"Completed", k:"good"};
+  if(L.overdue) return {t:"Past due date", k:"warn"};
   if(gap == null) return {t:"Filed", k:"info"};
   if(gap >= 5) return {t:"Behind schedule", k:"warn"};
   if(gap <= -5) return {t:"Ahead", k:"good"};
   return {t:"On track", k:"good"};
 }
+function shortStatus(s){ const t = String(s||"").replace(/\s+/g," ").trim(); const cut = t.split(/\s+(?:As per|Vide|Order|Dated)\b/i)[0]; const w = cut.length > 28 ? cut.slice(0,27).trim() + "…" : cut; return w === w.toUpperCase() ? w.charAt(0) + w.slice(1).toLowerCase() : w; }
+function staleFlag(p){ const a = p.latest && parseDMY(p.latest.as_of); if(!a) return ""; const d = Math.floor((Date.now() - a) / 864e5); return d > 200 ? `<div class="flag">Latest filing is ${d} days old (${esc(fmtDate(p.latest.as_of))}). Progress may have moved on.</div>` : ""; }
 function levelBadge(p){
   if(p.data_level === "full") return '<span class="pill good">Full filing data</span>';
   if(p.data_level === "detail") return '<span class="pill info">Units only</span>';
@@ -106,7 +113,9 @@ function searchBox(){
     <input id="q" type="search" inputmode="search" autocomplete="off" enterkeyhint="search" placeholder="Search ${D.projects.length} projects" aria-label="Search projects" aria-controls="sr">
     <div id="sr" aria-live="polite"></div></div>`;
 }
+const qByHash = {};
 function runSearch(q){
+  qByHash[location.hash || "#/"] = q;
   const out = document.getElementById("sr"); if(!out) return;
   const toks = q.toLowerCase().split(/\s+/).filter(Boolean);
   if(!toks.length){ out.innerHTML = ""; return; }
@@ -163,9 +172,10 @@ function buildersView(){
     ${searchBox()}<div class="bgrid">${D.builders.map(builderCard).join("")}</div>
     <p class="note">Sold and built figures use projects with quarterly filings only. Other projects count in the totals but not in these percentages. Logos belong to their owners and are used for identification.</p></div>`;
 }
-function builderView(name){
-  const b = D.builders.find(x => x.builder === name);
+function builderView(raw){
+  const b = D.builders.find(x => x.builder.toLowerCase() === String(raw||"").toLowerCase());
   if(!b) return notFound();
+  const name = b.builder;
   if(state.builder !== name){ state.builder = name; state.filter = "all"; state.sort = "units"; }
   const br = brand(name);
   let list = D.projects.filter(p => p.builder === name);
@@ -207,6 +217,7 @@ function trendChart(p){
 }
 function salesChart(p){
   const qs = p.quarters; if(!qs.length) return "";
+  if(qs.every(q => !q.total)) return '<p class="note" style="margin:0">These filings carry no unit counts, so there is nothing to chart.</p>';
   const W=320,H=160,pl=8,pr=8,pt=22,pb=26,w=W-pl-pr,h=H-pt-pb;
   const max = Math.max(...qs.map(q=>q.total||0),1), bw = Math.min(44, w/qs.length*0.56);
   const bars = qs.map((q,i)=>{
@@ -241,7 +252,7 @@ function towerBlock(p){
   if(selTower == null || !towers.some(t=>t.name===selTower)) selTower = towers[0].name;
   const t = towers.find(x=>x.name===selTower);
   const tiles = towers.map(tw => { const s = tileStyle(tw.pct);
-    const short = tw.name.replace(/^Building (\d+) - Tower /,"B$1·T").replace(/^Building (\d+) Tower /,"B$1·T");
+    const short = tw.name.replace(/Building\s*/i,"B").replace(/Tower\s*/i,"T").replace(/\s*-\s*/g,"·").replace(/·+/g,"·").replace(/\s+/g," ").trim();
     return `<button class="tile" aria-pressed="${tw.name===selTower}" data-tower="${esc(tw.name)}" style="background:${s.bg};color:${s.fg}" aria-label="${esc(tw.name)}, ${pct(tw.pct)} built">${esc(short)}<br>${pct(tw.pct)}</button>`; }).join("");
   return `<div class="meta" style="margin:0 0 4px">${towers.length} tower${towers.length===1?"":"s"}, built % per latest filing. Tap one for floors.</div>
     <div class="heat">${tiles}</div><div class="scale">0%<i></i>100%</div>
@@ -253,7 +264,7 @@ function projectView(id){
   const L = p.latest, br = brand(p.builder), st = status(p), lastQ = p.quarters[p.quarters.length-1];
   const head = `<div class="topbar"><a class="back" href="#/b/${esc(p.builder)}" aria-label="Back to ${esc(p.builder)}">${ICON.back}</a>${logo(p.builder,36)}<span class="eyebrow">${esc(p.builder)}</span></div>
     <div class="head" style="margin-top:0"><h1 id="h1" tabindex="-1" style="font-size:26px">${esc(p.name)}</h1><div class="sub">${esc(p.promoter||"")}${p.taluk?" · "+esc(p.taluk):""}</div>
-    <div style="display:flex;gap:6px;flex-wrap:wrap;margin-top:12px">${levelBadge(p)}<span class="pill ${st.k}">${st.t}</span>${p.status?`<span class="pill">${esc(p.status)}</span>`:""}</div></div>`;
+    <div style="display:flex;gap:6px;flex-wrap:wrap;margin-top:12px">${levelBadge(p)}<span class="pill ${st.k}">${st.t}</span>${p.status?`<span class="pill">${esc(shortStatus(p.status))}</span>`:""}</div></div>`;
   const maps = (p.lat && p.lon) ? `<a class="btn ghost" href="https://www.google.com/maps?q=${p.lat},${p.lon}" target="_blank" rel="noopener">${ICON.pin} View on map</a>` : "";
   const links = `<div>${maps}<a class="btn ghost" href="https://rera.karnataka.gov.in/viewAllProjects" target="_blank" rel="noopener">K-RERA portal ${ICON.out}</a></div>`;
   const details = `<h2>Project details</h2><div class="card"><dl class="dl">
@@ -266,7 +277,7 @@ function projectView(id){
   if(!L){
     return `<div class="view" style="--bc:${br.c}">${head}
       <div class="card"><div class="name">Limited data</div><p class="note" style="margin:8px 0 0">This record has no quarterly progress filings in the format we read, so there is no built or sold percentage to show. Check the RERA portal for the full filing.</p></div>
-      ${p.flags.map(f=>`<div class="flag">${esc(f)}</div>`).join("")}${details}${links}</div>`;
+      ${staleFlag(p)}${p.flags.map(f=>`<div class="flag">${esc(f)}</div>`).join("")}${details}${links}</div>`;
   }
   const gap = L.schedule_gap_pts;
   const gapTxt = gap==null ? "" : gap>=5 ? `<span class="pill warn">${Math.round(gap)} pts behind time</span>` : gap<=-5 ? `<span class="pill good">${Math.round(-gap)} pts ahead</span>` : `<span class="pill good">On track</span>`;
@@ -280,7 +291,7 @@ function projectView(id){
       <div class="kpi"><b class="num">${cr(lastQ.collected)}</b><span>collected from buyers</span></div>
       <div class="kpi"><b class="num">${cr(lastQ.withdrawn)}</b><span>withdrawn for project</span></div></div>`;
   const ins = p.insights.length ? `<h2>Insights</h2><div class="card">${p.insights.map(i=>`<div class="insight"><span class="dot ${i.tone==="warn"?"warn":i.tone==="good"?"good":""}"></span><p>${esc(i.text)}</p></div>`).join("")}</div>` : "";
-  const flags = p.flags.map(f=>`<div class="flag">${esc(f)}</div>`).join("");
+  const flags = staleFlag(p) + p.flags.map(f=>`<div class="flag">${esc(f)}</div>`).join("");
   return `<div class="view" style="--bc:${br.c}">${head}${hero}${kpis}${ins}${flags}
     <h2>Progress trend</h2><div class="card">${trendChart(p)}</div>
     <h2>Bookings by quarter</h2><div class="card">${salesChart(p)}</div>
@@ -338,15 +349,17 @@ function render(opts){
   let html, tab = "home", title = TITLES.home;
   if(parts[0] !== "p") selTower = null;
   if(parts[0]==="builders"){ html = buildersView(); tab="builders"; title="Builders · "+TITLES.home; }
-  else if(parts[0]==="b"){ html = builderView(parts[1]); tab="builders"; title=(parts[1]||"Builder")+" · "+TITLES.home; }
+  else if(parts[0]==="b"){ html = builderView(parts[1]); tab="builders"; title=((D.builders.find(x=>x.builder.toLowerCase()===String(parts[1]||"").toLowerCase())||{}).builder||"Builder")+" · "+TITLES.home; }
   else if(parts[0]==="p"){ html = projectView(parts[1]); tab="builders"; const p = BY_ID[parts[1]]; title=(p?p.name:"Project")+" · "+TITLES.home; }
   else if(parts[0]==="alerts"){ html = alertsView(); tab="alerts"; title="Alerts · "+TITLES.home; }
   else if(parts[0]==="about"){ html = aboutView(); tab="about"; title="About · "+TITLES.home; }
-  else html = homeView();
+  else if(parts[0] === "" || parts[0] === undefined) html = homeView();
+  else { html = notFound(); title = "Not found · " + TITLES.home; }
   app.innerHTML = html;
   document.title = title;
   document.querySelectorAll(".tabbar a").forEach(a => { const on = a.dataset.tab === tab; if(on) a.setAttribute("aria-current","page"); else a.removeAttribute("aria-current"); });
   animate(app);
+  const qi = document.getElementById("q"); if(qi && opts.popped && qByHash[hash]){ qi.value = qByHash[hash]; runSearch(qByHash[hash]); } else if(!opts.keep) delete qByHash[hash];
   if(opts.keep){ window.scrollTo(0, opts.y || 0); }
   else {
     const restore = (parts[0] !== "p" && scrollPos[hash] != null && opts.popped) ? scrollPos[hash] : 0;
@@ -377,9 +390,12 @@ document.addEventListener("click", e => {
 });
 document.addEventListener("change", e => { if(e.target.id==="sort"){ const y = window.scrollY; state.sort = e.target.value; render({keep:true, y}); const s = document.getElementById("sort"); if(s) s.focus({preventScroll:true}); } });
 document.addEventListener("input", e => { if(e.target.id==="q") runSearch(e.target.value); });
+document.addEventListener("keydown", e => { if(e.key === "Enter" && e.target.id === "q"){ const a = document.querySelector("#sr .results a"); if(a){ e.preventDefault(); viaLink = true; location.hash = a.getAttribute("href"); } } });
+let depth = 0;
+document.addEventListener("click", e => { const b = e.target.closest("a.back"); if(b && depth > 0){ e.preventDefault(); depth--; history.back(); } });
 let viaLink = false;
 document.addEventListener("click", e => { const a = e.target.closest('a[href^="#/"]'); viaLink = !!a && !a.classList.contains("back"); }, true);
-window.addEventListener("hashchange", () => { render({popped: !viaLink}); viaLink = false; });
+window.addEventListener("hashchange", () => { if(viaLink) depth++; render({popped: !viaLink}); viaLink = false; });
 if(!location.hash) history.replaceState(null, "", "#/");
 render();
 })();
