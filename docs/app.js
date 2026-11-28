@@ -2,6 +2,8 @@
 "use strict";
 const D = window.RERA_DATA;
 const app = document.getElementById("app");
+const tidy = n => { const t = (n||"").trim(); return t && t === t.toUpperCase() && /\s/.test(t) ? t.toLowerCase().replace(/(^|[\s(\-@])([a-z])/g, (m,a,c)=>a+c.toUpperCase()).replace(/\b(Ii|Iii|Iv|Vi)\b/g, x=>x.toUpperCase()) : t; };
+D.projects.forEach(p => { p.name = tidy(p.name); });
 const BY_ID = Object.fromEntries(D.projects.map(p => [p.id, p]));
 const state = { filter: "all", sort: "units", builder: null, alertB: "all" };
 const reduceMotion = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
@@ -12,7 +14,8 @@ const BRAND = {
   Sobha:     { c:"#9a7b2f", img:"logos/sobha.png",     pad:false, full:"Sobha Limited" },
   Godrej:    { c:"#5b8f2e", img:"logos/godrej.svg",    pad:false, full:"Godrej Properties" },
   Sumadhura: { c:"#d19a2a", img:"logos/sumadhura.png", pad:false, full:"Sumadhura Group" },
-  Mahindra:  { c:"#e31837", img:"logos/mahindra.svg",  pad:false, full:"Mahindra Lifespaces" }
+  Mahindra:  { c:"#e31837", img:"logos/mahindra.svg",  pad:false, full:"Mahindra Lifespaces" },
+  "Total Environment": { c:"#2f6f5e", img:"logos/totalenv.png", pad:true, full:"Total Environment" }
 };
 const brand = n => BRAND[n] || { c:"#64748b", img:"", pad:false, full:n };
 
@@ -150,7 +153,7 @@ function fmtUpdated(){ const d = new Date(D.generated); return isNaN(d) ? D.gene
 function builderCard(b){
   const br = brand(b.builder);
   return `<a class="card bcard" style="--bc:${br.c}" href="#/b/${esc(b.builder)}" aria-label="${esc(b.builder)}, ${b.projects} projects">
-    <div class="gap">${logo(b.builder,52)}<div class="grow"><div class="name" style="font-size:18px">${esc(b.builder)}</div><div class="meta">${esc(br.full)}</div></div></div>
+    <div class="gap">${logo(b.builder,52)}<div class="grow"><div class="name" style="font-size:18px">${esc(b.builder)}</div><div class="meta">${b.builder===br.full?`${b.projects} projects`:esc(br.full)}</div></div></div>
     <div class="rings"><div class="rg">${mini(b.sold_pct,50,false).replace('class="mini','class="mini sold-ring')}<div><b class="num">${pct(b.sold_pct)}</b><span>sold</span></div></div>
       <div class="rg">${mini(b.built_pct,50,false)}<div><b class="num">${pct(b.built_pct)}</b><span>built</span></div></div></div>
     <div class="row" style="margin-top:14px"><span class="meta" style="margin:0">${b.projects} projects · ${b.with_quarterly} with filings</span>${b.behind?`<span class="pill warn">${b.behind} behind</span>`:`<span class="pill good">On track</span>`}</div></a>`;
@@ -176,7 +179,7 @@ function builderView(name){
   const chips = [["all","All"],["full","Full data"],["behind","Behind schedule"],["limited","Limited data"]];
   return `<div class="view" style="--bc:${br.c}">
     <div class="topbar"><a class="back" href="#/builders" aria-label="Back to builders">${ICON.back}</a><span class="eyebrow">Builder</span></div>
-    <section class="card bhead"><div class="gap">${logo(name,64)}<div class="grow"><h1 id="h1" tabindex="-1" style="font-size:26px">${esc(name)}</h1><div class="sub" style="margin-top:4px">${esc(br.full)} · ${b.projects} projects · ${num(b.units)} units tracked</div></div></div>
+    <section class="card bhead"><div class="gap">${logo(name,64)}<div class="grow"><h1 id="h1" tabindex="-1" style="font-size:26px">${esc(name)}</h1><div class="sub" style="margin-top:4px">${name===br.full?"":esc(br.full)+" · "}${b.projects} projects · ${num(b.units)} units tracked</div></div></div>
       <div class="stats light" style="margin-top:18px"><div class="stat"><b class="num" style="color:var(--sold)">${pct(b.sold_pct)}</b><span>sold</span></div><div class="stat"><b class="num" style="color:var(--built)">${pct(b.built_pct)}</b><span>built</span></div><div class="stat"><b class="num" style="color:${b.behind?"var(--warn)":"var(--good)"}">${b.behind}</b><span>behind schedule</span></div></div></section>
     <div class="chips" role="group" aria-label="Filter projects">${chips.map(([k,l])=>`<button class="chip" data-filter="${k}" aria-pressed="${f===k}">${l} · ${counts[k]}</button>`).join("")}</div>
     <div class="toolbar"><span class="meta" style="margin:0" aria-live="polite">${list.length} project${list.length===1?"":"s"}</span>

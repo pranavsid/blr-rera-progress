@@ -1,6 +1,6 @@
 # Bengaluru RERA progress
 
-Mobile-first view of Bengaluru Urban projects by Prestige, Brigade, Sobha, Godrej, Sumadhura and Mahindra, built from Karnataka RERA public filings (https://rera.karnataka.gov.in).
+Mobile-first view of Bengaluru Urban projects by Prestige, Brigade, Sobha, Godrej, Sumadhura, Mahindra and Total Environment, built from Karnataka RERA public filings (https://rera.karnataka.gov.in).
 
 Live app: GitHub Pages (see repo settings). Source: `docs/`.
 

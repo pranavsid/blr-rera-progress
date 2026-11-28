@@ -1,8 +1,8 @@
 name: Refresh RERA data
 
+# The weekly schedule is disabled: rera.karnataka.gov.in times out from GitHub runners.
+# The weekly refresh runs locally via scripts/refresh_local.sh instead.
 on:
-  schedule:
-    - cron: "30 2 * * 1"
   workflow_dispatch:
 
 permissions:

@@ -169,3 +169,6 @@ a.insight{min-height:44px}
 @media (min-width:768px){.app{max-width:760px;padding-top:32px}.bgrid{grid-template-columns:1fr 1fr}.snap>a{flex-basis:44%}h1{font-size:34px}}
 @media (min-width:1100px){.app{max-width:860px}}
 @media (prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important}}
+
+.name,.pc .name,h1,h2,h3{overflow-wrap:anywhere}
+.card{min-width:0}

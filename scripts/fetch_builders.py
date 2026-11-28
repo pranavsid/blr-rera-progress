@@ -16,6 +16,7 @@ BUILDERS = {
     "Godrej": r"godrej",
     "Sumadhura": r"sumadhura|samudhra|samudra",
     "Mahindra": r"mahindra",
+    "Total Environment": r"total\s*environment",
 }
 
 def match_builder(cells):
@@ -35,19 +36,34 @@ def fetch_one(op, row, force=False):
     if os.path.exists(raw_path) and not force:
         body = gzip.open(raw_path, "rt", encoding="utf-8", errors="ignore").read()
     else:
-        body = None
-        for attempt in range(3):
+        # The portal sometimes returns a thinner page (missing quarterly filings) without any error,
+        # mostly under concurrent requests. Never replace a cached page with a poorer one.
+        def score(b):
+            p, ln = k.parse_project(b)
+            return (len(k.parse_quarters(ln)), 1 if p.get("total_units") else 0, len(b))
+        prior = None
+        if os.path.exists(raw_path):
+            prior = gzip.open(raw_path, "rt", encoding="utf-8", errors="ignore").read()
+        best = prior
+        best_s = score(prior) if prior else (-1, -1, -1)
+        for attempt in range(5):
             try:
-                body = k._post(op, "/projectDetails", {"action": iid}, k.BASE + "/viewAllProjects")
-                if "<title>View Project Details" in body:
-                    break
-            except Exception as e:
-                err = e
-                time.sleep(2 * (attempt + 1))
+                b = k._post(op, "/projectDetails", {"action": iid}, k.BASE + "/viewAllProjects")
+                if "<title>View Project Details" in b and "</html>" in b:
+                    sc = score(b)
+                    if sc > best_s:
+                        best, best_s = b, sc
+                    if prior is None or sc[:2] >= score(prior)[:2]:
+                        break
+            except Exception:
+                pass
+            time.sleep(2 * (attempt + 1))
+        body = best
         if body is None or "<title>View Project Details" not in body:
             return {"internal_id": iid, "error": "detail page not returned"}
-        with gzip.open(raw_path, "wt", encoding="utf-8") as f:
-            f.write(body)
+        if body is not prior:
+            with gzip.open(raw_path, "wt", encoding="utf-8") as f:
+                f.write(body)
     proj, lines = k.parse_project(body)
     quarters = list(k.parse_quarters(lines).values())
     builder, via = match_builder(row["cells"])
@@ -83,7 +99,7 @@ def main(force=False, limit=None):
     op.open(k.urllib.request.Request(k.BASE + "/viewAllProjects", headers={"User-Agent": k.UA}), timeout=90).read()
     results = []
     done = 0
-    with cf.ThreadPoolExecutor(max_workers=6) as ex:
+    with cf.ThreadPoolExecutor(max_workers=3) as ex:
         futs = {ex.submit(fetch_one, op, r, force): r for r in targets}
         for fu in cf.as_completed(futs):
             try:

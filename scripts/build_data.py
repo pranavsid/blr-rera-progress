@@ -9,7 +9,7 @@ BASE = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 SRC = os.path.join(BASE, "data/projects_all.json")
 DB = os.path.join(BASE, "data/rera.sqlite")
 OUT = os.path.join(BASE, "docs/data.js")
-BUILDERS = ["Prestige", "Brigade", "Sobha", "Godrej", "Sumadhura", "Mahindra"]
+BUILDERS = ["Prestige", "Brigade", "Sobha", "Godrej", "Sumadhura", "Mahindra", "Total Environment"]
 
 
 def qkey(label):
