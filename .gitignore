@@ -1,0 +1,6 @@
+data/raw/
+data/rera.sqlite
+data/projects_all.json
+data/discovery/
+__pycache__/
+.DS_Store
